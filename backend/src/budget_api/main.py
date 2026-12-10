@@ -1,4 +1,5 @@
-from fastapi import FastAPI
+from fastapi import FastAPI,HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from budget_api.db import engine
 from budget_api.models import Base, Expense
@@ -19,4 +20,17 @@ def create_expense(expense: ExpenseCreate):
         session.add(row)
         session.commit()
         session.refresh(row)
+        return row
+
+@app.get("/expenses",response_model=list[ExpenseRead])
+def list_expenses():
+    with Session(engine) as session:
+        return session.scalars(select(Expense).order_by(Expense.spent_on,Expense.id)).all()
+
+@app.get("/expenses/{expense_id}",response_model=ExpenseRead)
+def get_expense(expense_id:int):
+    with Session(engine) as session:
+        row =session.get(Expense, expense_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Expense not found")
         return row
