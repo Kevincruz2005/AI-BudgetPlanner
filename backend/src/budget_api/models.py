@@ -13,3 +13,16 @@ class Expense(Base):
     category: Mapped[str]
     spent_on: Mapped[date]
     note: Mapped[str|None]
+
+class MonthPlan(Base):
+    __tablename__ = "month_plans"
+
+    month: Mapped[str] = mapped_column(primary_key=True)
+    income: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    savings_goal: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+
+class Budget(Base):
+    __tablename__ = "budgets"
+    month: Mapped[str] = mapped_column(primary_key=True)
+    category: Mapped[str] = mapped_column(primary_key=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
