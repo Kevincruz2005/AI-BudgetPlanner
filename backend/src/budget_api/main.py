@@ -46,3 +46,12 @@ def update_expense(expense_id: int, expense: ExpenseCreate):
         session.commit()
         session.refresh(row)
         return row
+
+@app.delete("/expenses/{expense_id}", status_code=204)
+def delete_expense(expense_id: int):
+    with Session(engine) as session:
+        row = session.get(Expense, expense_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Expense not found")
+        session.delete(row)
+        session.commit()
