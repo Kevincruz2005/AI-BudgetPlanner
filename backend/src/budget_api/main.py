@@ -34,3 +34,15 @@ def get_expense(expense_id:int):
         if row is None:
             raise HTTPException(status_code=404, detail="Expense not found")
         return row
+
+@app.put("/expenses/{expense_id}",response_model=ExpenseRead)
+def update_expense(expense_id: int, expense: ExpenseCreate):
+    with Session(engine) as session:
+        row =session.get(Expense,expense_id)
+        if row is None:
+            raise HTTPException(status_code=404,detail="Expense not found")
+        for name, value in expense.model_dump().items():
+            setattr(row,name,value)
+        session.commit()
+        session.refresh(row)
+        return row
