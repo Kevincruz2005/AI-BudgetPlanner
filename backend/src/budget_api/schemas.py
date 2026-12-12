@@ -1,5 +1,7 @@
 from datetime import date
 from decimal import Decimal
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -41,3 +43,17 @@ class MonthSummary(BaseModel):
     by_day: dict[date, Decimal]
     by_category: dict[str, Decimal]
     budgets: list[BudgetStatus]
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    message: str = Field(min_length=1, max_length=2000)
+    session_id: str = Field(min_length=1, max_length=100)
+
+
+class ChatResponse(BaseModel):
+    answer: str
+    route: str
+    date_range: dict[str, str] | None = None
+    rows_used: list[dict[str, Any]] = Field(default_factory=list)
