@@ -3,7 +3,7 @@ from decimal import Decimal
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 from budget_api.db import engine
-from budget_api.models import Base,Expense
+from budget_api.models import Base,Expense,Budget,MonthPlan
 
 EXPENSES=[
     ("Rent", "18000", "Housing", "2026-09-02"),
@@ -25,11 +25,25 @@ EXPENSES=[
     ("Cab", "600", "Travel", "2026-11-20"),
     ("Electricity bill", "2350", "Utilities", "2026-11-27"),
 ]
+PLANS = [
+        ("2026-09", "150000", "40000"),
+        ("2026-10", "150000", "40000"),
+        ("2026-11", "150000", "40000"),
+]
+
+BUDGETS = [
+        ("2026-11", "Housing", "20000"),
+        ("2026-11", "Food", "6000"),
+        ("2026-11", "Electronics", "50000"),
+        ("2026-11", "Travel", "2000"),
+        ("2026-11", "Utilities", "2500"),
+]
 
 def main():
     Base.metadata.create_all(engine)
     with Session(engine) as session:
-        session.execute(delete(Expense))
+        for table in (Expense,MonthPlan,Budget):
+            session.execute(delete(table))
         for item, amount, category, spent_on in EXPENSES:
             session.add(
                 Expense(
@@ -39,6 +53,10 @@ def main():
                     spent_on=date.fromisoformat(spent_on),
                 )
             )
+        for month, income, goal in PLANS:
+            session.add(MonthPlan(month=month,income=Decimal(income),savings_goal=Decimal(goal)))
+        for month, category, amount in BUDGETS:
+            session.add(Budget(month=month, category=category,amount=Decimal(amount)))
         session.commit()
     print(f"Seeded {len(EXPENSES)} expenses")
 
