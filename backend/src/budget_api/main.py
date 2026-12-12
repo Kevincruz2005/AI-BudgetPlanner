@@ -1,10 +1,23 @@
 from typing import Annotated
+
+import httpx
 from fastapi import FastAPI, HTTPException, Path
+from google.genai.errors import APIError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
 from budget_api.db import engine
+from budget_api.graph import run_chat
 from budget_api.models import Base, Budget, Expense, MonthPlan
-from budget_api.schemas import BudgetIn, ExpenseCreate, ExpenseRead,MonthPlanIn, MonthSummary
+from budget_api.schemas import (
+    BudgetIn,
+    ChatRequest,
+    ChatResponse,
+    ExpenseCreate,
+    ExpenseRead,
+    MonthPlanIn,
+    MonthSummary,
+)
 from budget_api.summary import month_summary
 
 Base.metadata.create_all(engine)
@@ -80,3 +93,49 @@ def set_budget(month: Month, category: str, budget: BudgetIn):
 def get_summary(month: Month):
     with Session(engine) as session:
         return month_summary(session, month)
+
+
+def _classify_llm_error(exc: Exception) -> HTTPException:
+    cause = exc.__cause__
+    text = f"{exc} {cause or ''}".lower()
+
+    for err in (exc, cause):
+        if isinstance(err, APIError):
+            if err.code == 429:
+                return HTTPException(
+                    status_code=429,
+                    detail="AI service rate limit reached. Please try again shortly.",
+                )
+            if err.code in (408, 504):
+                return HTTPException(
+                    status_code=504,
+                    detail="AI service timed out. Please try again.",
+                )
+        if isinstance(err, (TimeoutError, httpx.TimeoutException)):
+            return HTTPException(
+                status_code=504,
+                detail="AI service timed out. Please try again.",
+            )
+
+    if "429" in text or "rate limit" in text or "resource_exhausted" in text:
+        return HTTPException(
+            status_code=429,
+            detail="AI service rate limit reached. Please try again shortly.",
+        )
+    if "timeout" in text or "timed out" in text or "deadline" in text:
+        return HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again.",
+        )
+    return HTTPException(
+        status_code=502,
+        detail="AI service could not complete the request. Please try again.",
+    )
+
+
+@app.post("/chat", response_model=ChatResponse)
+def chat(request: ChatRequest):
+    try:
+        return run_chat(request.message, request.session_id)
+    except Exception as exc:
+        raise _classify_llm_error(exc) from exc
