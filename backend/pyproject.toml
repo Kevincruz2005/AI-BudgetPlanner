@@ -22,3 +22,8 @@ build-backend = "uv_build"
 
 [tool.fastapi]
 entrypoint = "budget_api.main:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
