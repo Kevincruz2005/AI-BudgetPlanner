@@ -2,6 +2,7 @@ from typing import Annotated
 
 import httpx
 from fastapi import FastAPI, HTTPException, Path
+from fastapi.middleware.cors import CORSMiddleware
 from google.genai.errors import APIError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,6 +24,12 @@ from budget_api.summary import month_summary
 Base.metadata.create_all(engine)
 
 app=FastAPI(title="AI Budget Planner")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 Month = Annotated[str, Path(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
 
 @app.get("/health")
