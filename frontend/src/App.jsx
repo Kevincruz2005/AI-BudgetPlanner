@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import Charts from "./components/Charts";
 import Dashboard from "./components/Dashboard";
+import ExpenseGrid from "./components/ExpenseGrid";
 import "./App.css";
 
 function getIstToday() {
@@ -76,6 +77,23 @@ export default function App() {
     }
   }
 
+  async function handleCreateExpense(payload) {
+    await api.createExpense(payload);
+    await loadData(month);
+  }
+
+  async function handleUpdateExpense(id, payload) {
+    await api.updateExpense(id, payload);
+    await loadData(month);
+  }
+
+  async function handleDeleteExpenses(ids) {
+    await Promise.all(ids.map((id) => api.deleteExpense(id)));
+    await loadData(month);
+  }
+
+  const defaultRowDate = istToday.startsWith(month) ? istToday : `${month}-01`;
+
   return (
     <div className="app-shell">
       <main className="main-pane">
@@ -92,12 +110,14 @@ export default function App() {
 
         <Charts summary={summary} />
 
-        <section className="panel-card">
-          <h3>Expenses ({expenses.length} saved)</h3>
-          <p className="empty-note">
-            AG Grid spreadsheet entry form comes in the next step.
-          </p>
-        </section>
+        <ExpenseGrid
+          month={month}
+          expenses={expenses}
+          defaultDate={defaultRowDate}
+          onCreateExpense={handleCreateExpense}
+          onUpdateExpense={handleUpdateExpense}
+          onDeleteExpenses={handleDeleteExpenses}
+        />
       </main>
 
       {aiOpen && (
