@@ -1,0 +1,102 @@
+import { useState } from "react";
+import { api } from "../api";
+
+export default function ChatPanel({ sessionId, onAfterChat }) {
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const [chatError, setChatError] = useState("");
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text || sending) return;
+
+    setChatError("");
+    setMessages((prev) => [...prev, { role: "user", text }]);
+    setInput("");
+    setSending(true);
+
+    try {
+      const res = await api.sendChat(text, sessionId);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "agent",
+          text: res.answer,
+          route: res.route,
+          dateRange: res.date_range,
+          rowsUsed: res.rows_used ?? [],
+        },
+      ]);
+      if (res.route === "expense_action") {
+        await onAfterChat();
+      }
+    } catch (err) {
+      setChatError(err.message);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <aside className="ai-pane panel-card">
+      <div className="ai-header">
+        <h3>AI Agent</h3>
+        <span className="subtitle">Ask about spending or log expenses</span>
+      </div>
+
+      <div className="chat-log">
+        {messages.length === 0 && (
+          <p className="empty-note">
+            Try: &ldquo;Which day did I buy the iPhone?&rdquo; or &ldquo;How much did I spend on
+            food in November 2026?&rdquo;
+          </p>
+        )}
+
+        {messages.map((msg, idx) => (
+          <div key={idx} className={`chat-bubble ${msg.role}`}>
+            <div className="chat-role">{msg.role === "user" ? "You" : "Agent"}</div>
+            <div className="chat-text">{msg.text}</div>
+
+            {msg.dateRange && (
+              <div className="chat-meta">
+                Date range: {msg.dateRange.start} to {msg.dateRange.end}
+              </div>
+            )}
+
+            {msg.rowsUsed && msg.rowsUsed.length > 0 && (
+              <details className="rows-details">
+                <summary>Rows used ({msg.rowsUsed.length})</summary>
+                <ul>
+                  {msg.rowsUsed.map((r) => (
+                    <li key={`${r.id}-${r.item}`}>
+                      {r.spent_on} · {r.item} ({r.category}) · Rs. {r.amount}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        ))}
+
+        {sending && <div className="chat-thinking">Thinking...</div>}
+      </div>
+
+      {chatError && <div className="error-banner">{chatError}</div>}
+
+      <form className="chat-form" onSubmit={handleSubmit}>
+        <input
+          type="text"
+          placeholder="Ask..."
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          disabled={sending}
+        />
+        <button type="submit" disabled={sending || !input.trim()}>
+          Send
+        </button>
+      </form>
+    </aside>
+  );
+}

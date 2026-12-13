@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import Charts from "./components/Charts";
+import ChatPanel from "./components/ChatPanel";
 import Dashboard from "./components/Dashboard";
 import ExpenseGrid from "./components/ExpenseGrid";
 import "./App.css";
@@ -20,6 +21,7 @@ export default function App() {
   const [expenses, setExpenses] = useState([]);
   const [error, setError] = useState("");
   const [aiOpen, setAiOpen] = useState(false);
+  const [sessionId] = useState(() => crypto.randomUUID());
 
   const loadData = useCallback(async (targetMonth) => {
     try {
@@ -121,10 +123,7 @@ export default function App() {
       </main>
 
       {aiOpen && (
-        <aside className="ai-pane panel-card">
-          <h3>AI Agent</h3>
-          <p className="empty-note">AI chat panel comes right after the grid.</p>
-        </aside>
+        <ChatPanel sessionId={sessionId} onAfterChat={() => loadData(month)} />
       )}
 
       <button
