@@ -254,6 +254,16 @@ def budget_and_savings_status(month: str) -> dict[str, Any]:
 
 
 @tool
+def request_delete_expense(expense_id: int) -> dict[str, Any]:
+    """Look up an expense by ID and request human confirmation before deleting it."""
+    with Session(engine) as session:
+        row = session.get(Expense, expense_id)
+        if row is None:
+            return {"found": False, "error": f"Expense {expense_id} not found."}
+        return {"status": "pending_confirmation", "row": _serialize_expense(row)}
+
+
+@tool
 def delete_expense(expense_id: int) -> dict[str, Any]:
     """Delete an expense by its ID."""
     with Session(engine) as session:

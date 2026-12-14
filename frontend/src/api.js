@@ -43,9 +43,13 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ amount }),
     }),
-  sendChat: (message, sessionId) =>
+  sendChat: (message, sessionId, confirm = null) =>
     request("/chat", {
       method: "POST",
-      body: JSON.stringify({ message, session_id: sessionId }),
+      body: JSON.stringify({
+        message,
+        session_id: sessionId,
+        ...(confirm !== null ? { confirm } : {}),
+      }),
     }),
 };

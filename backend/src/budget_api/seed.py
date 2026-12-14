@@ -1,9 +1,11 @@
 from datetime import date
 from decimal import Decimal
+
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
+
 from budget_api.db import engine
-from budget_api.models import Base,Expense,Budget,MonthPlan
+from budget_api.models import Base, Budget, Expense, MonthPlan
 
 EXPENSES=[
     ("Rent", "18000", "Housing", "2026-09-02"),
@@ -39,7 +41,7 @@ BUDGETS = [
         ("2026-11", "Utilities", "2500"),
 ]
 
-def main():
+def main() -> None:
     Base.metadata.create_all(engine)
     with Session(engine) as session:
         for table in (Expense,MonthPlan,Budget):

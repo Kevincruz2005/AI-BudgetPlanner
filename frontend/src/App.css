@@ -401,6 +401,12 @@ button:disabled {
   min-width: 0;
 }
 
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .ai-toggle {
   position: fixed;
   right: 20px;
