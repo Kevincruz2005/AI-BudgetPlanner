@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Path
@@ -33,11 +33,11 @@ app.add_middleware(
 Month = Annotated[str, Path(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")]
 
 @app.get("/health")
-def health():
+def health() -> dict[str, str]:
     return {"status":"ok"}
 
 @app.post("/expenses",response_model=ExpenseRead,status_code=201)
-def create_expense(expense: ExpenseCreate):
+def create_expense(expense: ExpenseCreate) -> Expense:
     with Session(engine) as session:
         row=Expense(**expense.model_dump())
         session.add(row)
@@ -46,12 +46,12 @@ def create_expense(expense: ExpenseCreate):
         return row
 
 @app.get("/expenses",response_model=list[ExpenseRead])
-def list_expenses():
+def list_expenses() -> list[Expense]:
     with Session(engine) as session:
-        return session.scalars(select(Expense).order_by(Expense.spent_on,Expense.id)).all()
+        return list(session.scalars(select(Expense).order_by(Expense.spent_on,Expense.id)).all())
 
 @app.get("/expenses/{expense_id}",response_model=ExpenseRead)
-def get_expense(expense_id:int):
+def get_expense(expense_id: int) -> Expense:
     with Session(engine) as session:
         row =session.get(Expense, expense_id)
         if row is None:
@@ -59,7 +59,7 @@ def get_expense(expense_id:int):
         return row
 
 @app.put("/expenses/{expense_id}",response_model=ExpenseRead)
-def update_expense(expense_id: int, expense: ExpenseCreate):
+def update_expense(expense_id: int, expense: ExpenseCreate) -> Expense:
     with Session(engine) as session:
         row =session.get(Expense,expense_id)
         if row is None:
@@ -71,7 +71,7 @@ def update_expense(expense_id: int, expense: ExpenseCreate):
         return row
 
 @app.delete("/expenses/{expense_id}", status_code=204)
-def delete_expense(expense_id: int):
+def delete_expense(expense_id: int) -> None:
     with Session(engine) as session:
         row = session.get(Expense, expense_id)
         if row is None:
@@ -81,7 +81,7 @@ def delete_expense(expense_id: int):
 
 
 @app.put("/months/{month}", response_model=MonthPlanIn)
-def set_month_plan(month: Month, plan: MonthPlanIn):
+def set_month_plan(month: Month, plan: MonthPlanIn) -> MonthPlanIn:
     with Session(engine) as session:
         session.merge(MonthPlan(month=month,**plan.model_dump()))
         session.commit()
@@ -89,7 +89,7 @@ def set_month_plan(month: Month, plan: MonthPlanIn):
 
 
 @app.put("/months/{month}/budgets/{category}",response_model=BudgetIn)
-def set_budget(month: Month, category: str, budget: BudgetIn):
+def set_budget(month: Month, category: str, budget: BudgetIn) -> BudgetIn:
     with Session(engine) as session:
         session.merge(Budget(month=month, category=category,amount=budget.amount))
         session.commit()
@@ -97,7 +97,7 @@ def set_budget(month: Month, category: str, budget: BudgetIn):
 
 
 @app.get("/months/{month}/summary",response_model=MonthSummary)
-def get_summary(month: Month):
+def get_summary(month: Month) -> MonthSummary:
     with Session(engine) as session:
         return month_summary(session, month)
 
@@ -141,7 +141,7 @@ def _classify_llm_error(exc: Exception) -> HTTPException:
 
 
 @app.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest):
+def chat(request: ChatRequest) -> dict[str, Any]:
     try:
         if request.confirm is None:
             return run_chat(request.message, request.session_id)

@@ -1,7 +1,10 @@
 from datetime import date
 from decimal import Decimal
-from sqlalchemy import  Numeric
+
+from sqlalchemy import Numeric
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
 class Base(DeclarativeBase):
     pass
 

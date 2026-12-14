@@ -3,6 +3,7 @@ from typing import Any, Literal
 
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.runnables import Runnable
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
@@ -48,7 +49,7 @@ class AgentState(MessagesState):
     pending_delete: dict[str, Any] | None
 
 
-def _build_llm():
+def _build_llm() -> Runnable[Any, Any]:
     primary = ChatGoogleGenerativeAI(model=PRIMARY_MODEL, timeout=30, max_retries=1)
     fallback = ChatGoogleGenerativeAI(model=FALLBACK_MODEL, timeout=30, max_retries=1)
     return primary.with_fallbacks([fallback])

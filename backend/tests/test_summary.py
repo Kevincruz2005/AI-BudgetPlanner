@@ -1,5 +1,6 @@
 from budget_api.seed import main as seed
 
+
 def test_november_matches_the_brief(client):
     seed()
     summary = client.get("/months/2026-11/summary").json()
