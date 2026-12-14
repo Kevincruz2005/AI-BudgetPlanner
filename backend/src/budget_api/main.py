@@ -143,6 +143,8 @@ def _classify_llm_error(exc: Exception) -> HTTPException:
 @app.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequest):
     try:
-        return run_chat(request.message, request.session_id)
+        if request.confirm is None:
+            return run_chat(request.message, request.session_id)
+        return run_chat(request.message, request.session_id, confirm=request.confirm)
     except Exception as exc:
         raise _classify_llm_error(exc) from exc

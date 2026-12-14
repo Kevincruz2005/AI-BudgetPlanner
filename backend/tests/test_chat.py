@@ -1,11 +1,16 @@
-from google.genai.errors import APIError
+import json
 
+from google.genai.errors import APIError
+from langchain_core.messages import AIMessage, ToolMessage
+
+from budget_api import graph as graph_mod
 from budget_api import main as app_main
 from budget_api.graph import build_graph
 from budget_api.seed import main as seed
 from budget_api.tools import (
     budget_and_savings_status,
     highest_spend_day,
+    request_delete_expense,
     resolve_date_range,
     search_purchases,
     total_by_category,
@@ -82,4 +87,71 @@ def test_agent_tools_match_brief_sample_data(client):
 
 def test_graph_builds_with_expected_nodes():
     graph = build_graph()
-    assert {"router", "chat", "expense_action", "report"}.issubset(set(graph.nodes))
+    assert {"router", "chat", "expense_action", "confirm_delete", "report"}.issubset(
+        set(graph.nodes)
+    )
+
+
+def test_session_memory_keeps_earlier_context(client, monkeypatch):
+    monkeypatch.setattr(
+        graph_mod,
+        "route_message",
+        lambda state: {"route": "report", "pending_delete": None},
+    )
+    monkeypatch.setattr(
+        graph_mod,
+        "report_node",
+        lambda state: {
+            "messages": [AIMessage(content=f"Seen {len(state['messages'])} messages")]
+        },
+    )
+
+    r1 = client.post("/chat", json={"message": "Food spend?", "session_id": "mem-1"})
+    r2 = client.post("/chat", json={"message": "and last week?", "session_id": "mem-1"})
+    r3 = client.post("/chat", json={"message": "Food spend?", "session_id": "mem-2"})
+
+    assert r1.status_code == 200 and r1.json()["answer"] == "Seen 1 messages"
+    assert r2.status_code == 200 and r2.json()["answer"] == "Seen 3 messages"
+    assert r3.status_code == 200 and r3.json()["answer"] == "Seen 1 messages"
+
+
+def test_delete_pauses_for_confirmation_and_executes_only_after_approval(client, monkeypatch):
+    seed()
+    cab_id = search_purchases.invoke({"item_query": "Cab"})["rows"][0]["id"]
+
+    def fake_expense_action(state):
+        pending = request_delete_expense.invoke({"expense_id": cab_id})
+        return {
+            "messages": [ToolMessage(content=json.dumps(pending), tool_call_id="call-1")],
+            "pending_delete": pending["row"],
+        }
+
+    monkeypatch.setattr(
+        graph_mod,
+        "route_message",
+        lambda state: {"route": "expense_action", "pending_delete": None},
+    )
+    monkeypatch.setattr(graph_mod, "expense_action_node", fake_expense_action)
+
+    paused = client.post("/chat", json={"message": "Delete Cab", "session_id": "del-1"}).json()
+    assert paused["requires_confirmation"] is True
+    assert paused["action_performed"] is False
+    assert client.get(f"/expenses/{cab_id}").status_code == 200
+
+    cancelled = client.post(
+        "/chat", json={"message": "cancel", "session_id": "del-1", "confirm": False}
+    ).json()
+    assert cancelled["action_performed"] is False
+    assert "cancelled" in cancelled["answer"].lower()
+    assert client.get(f"/expenses/{cab_id}").status_code == 200
+
+    paused_again = client.post(
+        "/chat", json={"message": "Delete Cab", "session_id": "del-2"}
+    ).json()
+    assert paused_again["requires_confirmation"] is True
+
+    confirmed = client.post(
+        "/chat", json={"message": "confirm", "session_id": "del-2", "confirm": True}
+    ).json()
+    assert confirmed["action_performed"] is True
+    assert client.get(f"/expenses/{cab_id}").status_code == 404

@@ -4,8 +4,10 @@ from typing import Any, Literal
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
 from budget_api.tools import (
@@ -14,6 +16,7 @@ from budget_api.tools import (
     budget_and_savings_status,
     delete_expense,
     highest_spend_day,
+    request_delete_expense,
     resolve_date_range,
     search_purchases,
     spend_by_date_range,
@@ -23,7 +26,7 @@ from budget_api.tools import (
 PRIMARY_MODEL = "gemini-3.8-flash"
 FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
-EXPENSE_TOOLS = [resolve_date_range, add_expense, search_purchases, delete_expense]
+EXPENSE_TOOLS = [resolve_date_range, add_expense, search_purchases, request_delete_expense]
 REPORT_TOOLS = [
     resolve_date_range,
     search_purchases,
@@ -33,6 +36,8 @@ REPORT_TOOLS = [
     budget_and_savings_status,
 ]
 
+checkpointer = InMemorySaver()
+
 
 class RouteDecision(BaseModel):
     route: Literal["chat", "expense_action", "report"]
@@ -40,6 +45,7 @@ class RouteDecision(BaseModel):
 
 class AgentState(MessagesState):
     route: Literal["chat", "expense_action", "report"]
+    pending_delete: dict[str, Any] | None
 
 
 def _build_llm():
@@ -71,7 +77,8 @@ def _agent_prompt(role: str) -> str:
         "3. State the date range used (when applicable) and list the matching rows.\n"
         "4. If a search finds several purchases, list all of them. If none match, say 'Not found'.\n"
         "5. If the request is unclear (for example missing an amount or category when adding), ask a clear follow-up question.\n"
-        "6. Use Rs. for currency amounts."
+        "6. To delete an expense, call request_delete_expense with its ID (look it up first with search_purchases if needed).\n"
+        "7. Use Rs. for currency amounts."
     )
 
 
@@ -86,10 +93,33 @@ def _chat_prompt() -> str:
     )
 
 
-def route_message(state: AgentState) -> dict[str, str]:
+def _latest_turn_messages(messages: list[Any]) -> list[Any]:
+    last_human = max(
+        (i for i, msg in enumerate(messages) if isinstance(msg, HumanMessage)),
+        default=0,
+    )
+    return messages[last_human:]
+
+
+def _find_pending_delete(messages: list[Any]) -> dict[str, Any] | None:
+    for msg in reversed(_latest_turn_messages(messages)):
+        if not isinstance(msg, ToolMessage) or not isinstance(msg.content, str):
+            continue
+        try:
+            payload = json.loads(msg.content)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(payload, dict) and payload.get("status") == "pending_confirmation":
+            row = payload.get("row")
+            if isinstance(row, dict):
+                return row
+    return None
+
+
+def route_message(state: AgentState) -> dict[str, Any]:
     llm = _build_llm().with_structured_output(RouteDecision)
     decision = llm.invoke([SystemMessage(content=_router_prompt()), *state["messages"]])
-    return {"route": decision.route}
+    return {"route": decision.route, "pending_delete": None}
 
 
 def chat_node(state: AgentState) -> dict[str, list[AIMessage]]:
@@ -101,7 +131,51 @@ def chat_node(state: AgentState) -> dict[str, list[AIMessage]]:
 def expense_action_node(state: AgentState) -> dict[str, Any]:
     agent = create_agent(_build_llm(), tools=EXPENSE_TOOLS, system_prompt=_agent_prompt("expense actions"))
     result = agent.invoke({"messages": state["messages"]})
-    return {"messages": result["messages"]}
+    new_messages = result["messages"]
+    return {
+        "messages": new_messages,
+        "pending_delete": _find_pending_delete(new_messages),
+    }
+
+
+def confirm_delete_node(state: AgentState) -> dict[str, Any]:
+    pending = state.get("pending_delete")
+    if not pending:
+        return {"pending_delete": None}
+
+    prompt = (
+        f"Confirm deleting expense #{pending['id']}: "
+        f"{pending['item']} (Rs. {pending['amount']} on {pending['spent_on']})?"
+    )
+    approved = interrupt({"action": "delete_expense", "row": pending, "message": prompt})
+
+    if not approved:
+        return {
+            "pending_delete": None,
+            "messages": [
+                AIMessage(
+                    content=f"Deletion cancelled. Expense #{pending['id']} ({pending['item']}) was kept."
+                )
+            ],
+        }
+
+    result = delete_expense.invoke({"expense_id": pending["id"]})
+    if result.get("status") == "deleted":
+        row = result["row"]
+        return {
+            "pending_delete": None,
+            "messages": [
+                ToolMessage(content=json.dumps(result), tool_call_id=f"confirm-delete-{row['id']}"),
+                AIMessage(
+                    content=f"Deleted expense #{row['id']}: {row['item']} (Rs. {row['amount']} on {row['spent_on']})."
+                ),
+            ],
+        }
+
+    return {
+        "pending_delete": None,
+        "messages": [AIMessage(content=result.get("error", "Could not delete expense."))],
+    }
 
 
 def report_node(state: AgentState) -> dict[str, Any]:
@@ -114,11 +188,16 @@ def _select_route(state: AgentState) -> Literal["chat", "expense_action", "repor
     return state["route"]
 
 
-def build_graph() -> CompiledStateGraph[Any, Any, Any, Any]:
+def _after_expense_action(state: AgentState) -> Literal["confirm_delete", "__end__"]:
+    return "confirm_delete" if state.get("pending_delete") else "__end__"
+
+
+def build_graph(saver: Any = checkpointer) -> CompiledStateGraph[Any, Any, Any, Any]:
     builder = StateGraph(AgentState)
     builder.add_node("router", route_message)
     builder.add_node("chat", chat_node)
     builder.add_node("expense_action", expense_action_node)
+    builder.add_node("confirm_delete", confirm_delete_node)
     builder.add_node("report", report_node)
 
     builder.add_edge(START, "router")
@@ -131,18 +210,29 @@ def build_graph() -> CompiledStateGraph[Any, Any, Any, Any]:
             "report": "report",
         },
     )
+    builder.add_conditional_edges(
+        "expense_action",
+        _after_expense_action,
+        {
+            "confirm_delete": "confirm_delete",
+            "__end__": END,
+        },
+    )
     builder.add_edge("chat", END)
-    builder.add_edge("expense_action", END)
+    builder.add_edge("confirm_delete", END)
     builder.add_edge("report", END)
-    return builder.compile()
+    return builder.compile(checkpointer=saver)
 
 
-def _extract_tool_metadata(messages: list[Any]) -> tuple[dict[str, str] | None, list[dict[str, Any]]]:
+def _extract_tool_metadata(
+    messages: list[Any],
+) -> tuple[dict[str, str] | None, list[dict[str, Any]], bool]:
     date_range: dict[str, str] | None = None
     rows: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
+    action_performed = False
 
-    for msg in messages:
+    for msg in _latest_turn_messages(messages):
         if not isinstance(msg, ToolMessage) or not isinstance(msg.content, str):
             continue
         try:
@@ -151,6 +241,9 @@ def _extract_tool_metadata(messages: list[Any]) -> tuple[dict[str, str] | None, 
             continue
         if not isinstance(payload, dict):
             continue
+
+        if payload.get("status") in {"created", "deleted"}:
+            action_performed = True
 
         if isinstance(payload.get("date_range"), dict):
             date_range = payload["date_range"]
@@ -173,26 +266,63 @@ def _extract_tool_metadata(messages: list[Any]) -> tuple[dict[str, str] | None, 
                     seen_ids.add(row_id)
                 rows.append(row)
 
-    return date_range, rows
+    return date_range, rows, action_performed
 
 
-def run_chat(message: str, session_id: str) -> dict[str, Any]:
-    graph = build_graph()
-    result = graph.invoke(
-        {"messages": [HumanMessage(content=message)]},
-        config={"configurable": {"thread_id": session_id}},
-    )
+def _format_response(result: dict[str, Any]) -> dict[str, Any]:
+    interrupts = result.get("__interrupt__")
+    if interrupts:
+        payload = interrupts[0].value
+        row = payload.get("row")
+        return {
+            "answer": payload.get("message", "Please confirm this action."),
+            "route": result.get("route", "expense_action"),
+            "date_range": None,
+            "rows_used": [row] if isinstance(row, dict) else [],
+            "requires_confirmation": True,
+            "pending_action": row if isinstance(row, dict) else None,
+            "action_performed": False,
+        }
+
     messages = result["messages"]
     answer = ""
-    for msg in reversed(messages):
+    for msg in reversed(_latest_turn_messages(messages)):
         if isinstance(msg, AIMessage) and msg.text:
             answer = msg.text
             break
 
-    date_range, rows_used = _extract_tool_metadata(messages)
+    date_range, rows_used, action_performed = _extract_tool_metadata(messages)
     return {
         "answer": answer,
         "route": result.get("route", "chat"),
         "date_range": date_range,
         "rows_used": rows_used,
+        "requires_confirmation": False,
+        "pending_action": None,
+        "action_performed": action_performed,
     }
+
+
+def run_chat(message: str, session_id: str, confirm: bool | None = None) -> dict[str, Any]:
+    graph = build_graph()
+    config = {"configurable": {"thread_id": session_id}}
+    snapshot = graph.get_state(config)
+
+    if snapshot.next:
+        normalized = message.strip().lower()
+        if confirm is not None:
+            result = graph.invoke(Command(resume=confirm), config=config)
+            return _format_response(result)
+        if normalized in {"yes", "y", "confirm", "ok", "delete"}:
+            result = graph.invoke(Command(resume=True), config=config)
+            return _format_response(result)
+        if normalized in {"no", "n", "cancel", "stop"}:
+            result = graph.invoke(Command(resume=False), config=config)
+            return _format_response(result)
+        graph.invoke(Command(resume=False), config=config)
+
+    result = graph.invoke(
+        {"messages": [HumanMessage(content=message)], "pending_delete": None},
+        config=config,
+    )
+    return _format_response(result)

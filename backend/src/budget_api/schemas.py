@@ -50,6 +50,7 @@ class ChatRequest(BaseModel):
 
     message: str = Field(min_length=1, max_length=2000)
     session_id: str = Field(min_length=1, max_length=100)
+    confirm: bool | None = None
 
 
 class ChatResponse(BaseModel):
@@ -57,3 +58,6 @@ class ChatResponse(BaseModel):
     route: str
     date_range: dict[str, str] | None = None
     rows_used: list[dict[str, Any]] = Field(default_factory=list)
+    requires_confirmation: bool = False
+    pending_action: dict[str, Any] | None = None
+    action_performed: bool = False

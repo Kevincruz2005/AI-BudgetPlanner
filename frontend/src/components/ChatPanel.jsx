@@ -7,29 +7,35 @@ export default function ChatPanel({ sessionId, onAfterChat }) {
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState("");
 
-  async function handleSubmit(e) {
-    e.preventDefault();
-    const text = input.trim();
-    if (!text || sending) return;
-
+  async function submitMessage(text, confirm = null, resolveIndex = null) {
     setChatError("");
-    setMessages((prev) => [...prev, { role: "user", text }]);
-    setInput("");
+    if (resolveIndex === null) {
+      setMessages((prev) => [...prev, { role: "user", text }]);
+      setInput("");
+    }
     setSending(true);
 
     try {
-      const res = await api.sendChat(text, sessionId);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "agent",
-          text: res.answer,
-          route: res.route,
-          dateRange: res.date_range,
-          rowsUsed: res.rows_used ?? [],
-        },
-      ]);
-      if (res.route === "expense_action") {
+      const res = await api.sendChat(text, sessionId, confirm);
+      setMessages((prev) => {
+        const updated =
+          resolveIndex === null
+            ? prev
+            : prev.map((m, i) => (i === resolveIndex ? { ...m, resolved: true } : m));
+        return [
+          ...updated,
+          {
+            role: "agent",
+            text: res.answer,
+            route: res.route,
+            dateRange: res.date_range,
+            rowsUsed: res.rows_used ?? [],
+            requiresConfirmation: res.requires_confirmation,
+            resolved: false,
+          },
+        ];
+      });
+      if (res.action_performed) {
         await onAfterChat();
       }
     } catch (err) {
@@ -37,6 +43,13 @@ export default function ChatPanel({ sessionId, onAfterChat }) {
     } finally {
       setSending(false);
     }
+  }
+
+  function handleSubmit(e) {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text || sending) return;
+    submitMessage(text);
   }
 
   return (
@@ -58,6 +71,27 @@ export default function ChatPanel({ sessionId, onAfterChat }) {
           <div key={idx} className={`chat-bubble ${msg.role}`}>
             <div className="chat-role">{msg.role === "user" ? "You" : "Agent"}</div>
             <div className="chat-text">{msg.text}</div>
+
+            {msg.requiresConfirmation && !msg.resolved && (
+              <div className="confirm-actions">
+                <button
+                  type="button"
+                  className="btn-danger"
+                  disabled={sending}
+                  onClick={() => submitMessage("confirm", true, idx)}
+                >
+                  Confirm Delete
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={sending}
+                  onClick={() => submitMessage("cancel", false, idx)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
 
             {msg.dateRange && (
               <div className="chat-meta">
